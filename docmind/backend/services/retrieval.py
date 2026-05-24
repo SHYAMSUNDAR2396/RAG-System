@@ -10,7 +10,7 @@ from collections import defaultdict
 from typing import Optional
 
 from langchain_core.documents import Document
-from langchain_ollama import ChatOllama
+from services.llm import get_llm
 from langchain_community.retrievers import BM25Retriever
 from langchain_classic.retrievers import EnsembleRetriever
 
@@ -99,11 +99,7 @@ def _generate_query_variations(query: str, n: int = 3) -> list[str]:
     Returns:
         List of alternative query strings.
     """
-    llm = ChatOllama(
-        model=settings.llm_model, 
-        base_url=settings.ollama_base_url,
-        temperature=0.3
-    )
+    llm = get_llm(temperature=0.3)
     llm_with_structure = llm.with_structured_output(QueryVariations)
 
     prompt = f"""Generate {n} different variations of this search query that would

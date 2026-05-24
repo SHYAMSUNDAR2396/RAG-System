@@ -159,13 +159,9 @@ def separate_content_types(chunk):
 
 def create_ai_enhanced_summary(text: str, tables: List[str], images: List[str]) -> str:
     try:
-        from langchain_ollama import ChatOllama
+        from services.llm import get_llm
 
-        llm = ChatOllama(
-            model=settings.llm_model, 
-            base_url=settings.ollama_base_url,
-            temperature=0
-        )
+        llm = get_llm(temperature=0)
         
         prompt_text = f"You are creating a searchable description for document content retrieval.\n\nCONTENT TO ANALYZE:\nTEXT CONTENT:\n{text}\n\n"
         if tables:

@@ -8,7 +8,7 @@ import json
 import logging
 from typing import AsyncGenerator
 
-from langchain_ollama import ChatOllama
+from services.llm import get_llm
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 
 from config import settings
@@ -125,11 +125,7 @@ async def generate_chat_stream(
     """
     logger.info("Starting generation stream for notebook %s", notebook_id)
     
-    llm = ChatOllama(
-        model=settings.llm_model,
-        base_url="http://127.0.0.1:11434",
-        temperature=0.2
-    )
+    llm = get_llm(temperature=0.2)
     
     # 1. Prepare system prompt with context
     context_str = _format_context(retrieved_docs)
