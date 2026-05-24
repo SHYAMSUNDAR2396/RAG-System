@@ -28,9 +28,11 @@ async def register(user: UserCreate):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
 
     hashed_password = get_password_hash(user.password)
+    from datetime import datetime, timezone
     new_user = {
         "email": user.email,
-        "hashed_password": hashed_password
+        "hashed_password": hashed_password,
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await users_collection.insert_one(new_user)
     

@@ -19,6 +19,8 @@ class DocumentResponse(BaseModel):
     filename: str
     chunk_count: int
     uploaded_at: str
+    source_type: str = "file"
+    status: str = "ready"
 
 
 class DocumentListResponse(BaseModel):
@@ -26,16 +28,86 @@ class DocumentListResponse(BaseModel):
     documents: list[DocumentResponse]
 
 
+class TextIngestRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    content: str = Field(..., min_length=10)
+
+
+class UrlIngestRequest(BaseModel):
+    url: str = Field(..., min_length=8)
+    title: str | None = Field(default=None, max_length=200)
+
+
+# ─── Notebook Schemas ────────────────────────────────────────────
+
+class NotebookCreateRequest(BaseModel):
+    title: str = Field(default="Untitled Research", max_length=200)
+
+
+class NotebookUpdateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
+class NotebookResponse(BaseModel):
+    notebook_id: str
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class NotebookListResponse(BaseModel):
+    notebooks: list[NotebookResponse]
+
+
+# ─── Note Schemas ──────────────────────────────────────────────────
+
+class NoteCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    content: str = Field(..., min_length=1)
+    ai_generated: bool = False
+
+
+class NoteUpdateRequest(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    pinned: bool | None = None
+
+
+class NoteResponse(BaseModel):
+    note_id: str
+    notebook_id: str
+    title: str
+    content: str
+    created_at: str
+    ai_generated: bool = False
+    pinned: bool = False
+
+
+class NoteListResponse(BaseModel):
+    notes: list[NoteResponse]
+
+
+class SynthesizeRequest(BaseModel):
+    synthesis_type: str = Field(
+        ...,
+        description="study_guide | briefing | faq | timeline",
+    )
+    retrieval_mode: RetrievalMode = Field(default=RetrievalMode.HYBRID_RERANK)
+
+
 # ─── Chat Schemas ────────────────────────────────────────────────
 
 class ChatRequest(BaseModel):
     """Request body for the chat endpoint."""
-    session_id: str = Field(..., description="Unique session identifier")
-    user_email: str = Field(default="anonymous", description="User's email for identifying sessions")
+    notebook_id: str = Field(..., description="Notebook to scope RAG and history")
     question: str = Field(..., min_length=1, description="User question")
     retrieval_mode: RetrievalMode = Field(
-        default=RetrievalMode.SIMILARITY,
+        default=RetrievalMode.HYBRID_RERANK,
         description="Retrieval strategy to use",
+    )
+    selected_doc_ids: list[str] = Field(
+        default_factory=list,
+        description="If set, RAG only searches these source doc_ids",
     )
 
 
@@ -62,8 +134,8 @@ class ChatMessage(BaseModel):
 
 
 class ChatHistoryResponse(BaseModel):
-    """Full chat history for a session."""
-    session_id: str
+    """Full chat history for a notebook."""
+    notebook_id: str
     messages: list[ChatMessage]
 
 

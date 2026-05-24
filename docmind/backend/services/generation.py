@@ -25,40 +25,45 @@ logger = logging.getLogger(__name__)
 sessions: dict[str, list[dict]] = {}
 
 
-async def get_chat_history(session_id: str) -> list[dict]:
-    """Retrieve the full chat history for a session."""
+async def get_chat_history(notebook_id: str) -> list[dict]:
+    """Retrieve the full chat history for a notebook."""
     if chat_sessions_collection is not None:
-        doc = await chat_sessions_collection.find_one({"_id": session_id})
+        doc = await chat_sessions_collection.find_one({"_id": notebook_id})
         if doc:
             return doc.get("messages", [])
         return []
-    return sessions.get(session_id, [])
+    return sessions.get(notebook_id, [])
 
 
-async def add_message(session_id: str, role: str, content: str, user_email: str = "anonymous") -> None:
-    """Add a message to the session's chat history."""
+async def add_message(
+    notebook_id: str, role: str, content: str, user_id: str
+) -> None:
+    """Add a message to the notebook's chat history."""
     if chat_sessions_collection is not None:
         await chat_sessions_collection.update_one(
-            {"_id": session_id},
+            {"_id": notebook_id},
             {
                 "$push": {"messages": {"role": role, "content": content}},
-                "$set": {"user_email": user_email}
+                "$set": {"user_id": user_id},
             },
-            upsert=True
+            upsert=True,
         )
     else:
-        if session_id not in sessions:
-            sessions[session_id] = []
-        sessions[session_id].append({"role": role, "content": content})
+        if notebook_id not in sessions:
+            sessions[notebook_id] = []
+        sessions[notebook_id].append({"role": role, "content": content})
 
 
-async def clear_chat_history(session_id: str) -> None:
-    """Clear all messages for a session."""
+async def clear_chat_history(notebook_id: str) -> None:
+    """Clear all messages for a notebook."""
     if chat_sessions_collection is not None:
-        await chat_sessions_collection.delete_one({"_id": session_id})
+        await chat_sessions_collection.update_one(
+            {"_id": notebook_id},
+            {"$set": {"messages": []}},
+        )
     else:
-        if session_id in sessions:
-            sessions[session_id] = []
+        if notebook_id in sessions:
+            sessions[notebook_id] = []
 
 
 # ─── Prompt Assembly ─────────────────────────────────────────────
@@ -109,16 +114,16 @@ def _create_source_chunks(retrieved_docs: list[tuple]) -> list[SourceChunk]:
 # ─── Streaming Generation ────────────────────────────────────────
 
 async def generate_chat_stream(
-    session_id: str,
+    notebook_id: str,
     question: str,
     retrieved_docs: list[tuple],
-    user_email: str = "anonymous"
+    user_id: str,
 ) -> AsyncGenerator[str, None]:
     """Generate an SSE stream for the chat response.
 
     Yields JSON-encoded ChatEvent objects formatted for Server-Sent Events.
     """
-    logger.info("Starting generation stream for session %s", session_id)
+    logger.info("Starting generation stream for notebook %s", notebook_id)
     
     llm = ChatOllama(
         model=settings.llm_model,
@@ -144,13 +149,13 @@ Context Documents:
     # 2. Assemble full message list (System + History + Current Question)
     messages = [SystemMessage(content=system_prompt)]
     
-    history = await get_chat_history(session_id)
+    history = await get_chat_history(notebook_id)
     messages.extend(_format_history(history, settings.max_history_turns))
     
     messages.append(HumanMessage(content=question))
     
     # 3. Save user message to history
-    await add_message(session_id, "user", question, user_email)
+    await add_message(notebook_id, "user", question, user_id)
     
     # 4. Stream response
     full_response = []
@@ -170,7 +175,7 @@ Context Documents:
                 
         # 5. Finished streaming — save assistant message to history
         assistant_text = "".join(full_response)
-        await add_message(session_id, "assistant", assistant_text, user_email)
+        await add_message(notebook_id, "assistant", assistant_text, user_id)
         
         # 6. Yield final event with sources
         sources = _create_source_chunks(retrieved_docs)

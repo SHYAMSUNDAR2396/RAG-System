@@ -15,9 +15,8 @@ from dotenv import load_dotenv
 load_dotenv(dotenv_path="../.env")
 
 from config import settings
-from routers import documents, auth, chat, settings as settings_router
+from routers import auth, settings as settings_router, notebooks
 from models.schemas import HealthResponse
-from services.ingestion import get_chroma_doc_count
 
 # Configure logging
 logging.basicConfig(
@@ -56,8 +55,7 @@ app.add_middleware(
 )
 
 # Mount routers
-app.include_router(documents.router)
-app.include_router(chat.router)
+app.include_router(notebooks.router)
 app.include_router(auth.router)
 app.include_router(settings_router.router)
 
@@ -67,7 +65,7 @@ async def health_check():
     """Health check endpoint."""
     return HealthResponse(
         status="ok",
-        chroma_doc_count=get_chroma_doc_count(),
+        chroma_doc_count=0,
         model=settings.llm_model,
     )
 

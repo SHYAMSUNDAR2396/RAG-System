@@ -8,16 +8,20 @@ import { Button } from '../ui/button';
 import { Trash2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useEffect, useRef } from 'react';
+import { useSession } from 'next-auth/react';
 import { toast } from 'sonner';
 
 export function ChatPanel({ className }: { className?: string }) {
-  const { messages, clearChat, sessionId, isStreaming } = useAppStore();
+  const { messages, clearChat, notebookId, isStreaming } = useAppStore();
+  const { data: session } = useSession();
+  const token = session?.accessToken as string | undefined;
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const handleClearChat = async () => {
+    if (!token) return;
     try {
-      await api.clearSession(sessionId);
+      await api.clearHistory(token, notebookId);
       clearChat();
       toast.success('Chat history cleared');
     } catch (e) {

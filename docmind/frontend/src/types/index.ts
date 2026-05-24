@@ -2,11 +2,31 @@
 
 export type RetrievalMode = 'similarity' | 'mmr' | 'multi_query' | 'rrf' | 'hybrid_rerank';
 
+export type SourceType = 'file' | 'text' | 'url';
+export type DocumentStatus = 'pending' | 'processing' | 'ready' | 'failed';
+
+export interface Notebook {
+  notebook_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Document {
   doc_id: string;
   filename: string;
   chunk_count: number;
   uploaded_at: string;
+  source_type?: SourceType;
+  status?: DocumentStatus;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  aiGenerated?: boolean;
 }
 
 export interface SourceChunk {

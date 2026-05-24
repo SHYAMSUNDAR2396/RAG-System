@@ -1,8 +1,7 @@
 import { Message } from '@/types';
 import { cn } from '@/lib/utils';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { useAppStore } from '@/lib/store';
+import { AssistantMarkdown } from './AssistantMarkdown';
 
 export function MessageBubble({ message }: { message: Message }) {
   const { setHighlightedSourceIndex } = useAppStore();
@@ -21,12 +20,11 @@ export function MessageBubble({ message }: { message: Message }) {
         {isUser ? (
           <p className="whitespace-pre-wrap">{message.content}</p>
         ) : (
-          <div className="prose prose-sm prose-slate max-w-none prose-p:leading-relaxed prose-pre:bg-slate-50 prose-pre:border prose-pre:border-slate-200">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {message.content}
-            </ReactMarkdown>
-            {message.isStreaming && <span className="inline-block w-2 h-4 bg-indigo-500 animate-pulse ml-1 align-middle" />}
-          </div>
+          <AssistantMarkdown
+            content={message.content}
+            isStreaming={message.isStreaming}
+            className="prose-slate prose-p:text-slate-700"
+          />
         )}
 
         {/* Source Badges */}

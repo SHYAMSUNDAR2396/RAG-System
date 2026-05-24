@@ -31,6 +31,13 @@ class Settings(BaseSettings):
 
     # --- ChromaDB ---
     chroma_persist_dir: str = "./chroma_db"
+    chroma_api_key: str = os.getenv("CHROMA_API_KEY", "")
+    chroma_tenant: str = os.getenv("CHROMA_TENANT", "")
+    chroma_database: str = os.getenv("CHROMA_DATABASE", "")
+    chroma_collection_prefix: str = os.getenv("CHROMA_COLLECTION_PREFIX", "docmind")
+
+    # --- Auth ---
+    jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "docmind_jwt_super_secret_key_123")
 
     # --- Models ---
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"

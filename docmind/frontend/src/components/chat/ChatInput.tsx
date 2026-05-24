@@ -11,7 +11,7 @@ export function ChatInput() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   
   const { 
-    sessionId, 
+    notebookId,
     isStreaming, 
     setIsStreaming, 
     addMessage, 
@@ -21,6 +21,7 @@ export function ChatInput() {
     retrievalMode
   } = useAppStore();
   const { data: session } = useSession();
+  const token = session?.accessToken as string | undefined;
 
   // Auto-resize textarea
   useEffect(() => {
@@ -53,8 +54,8 @@ export function ChatInput() {
 
     try {
       // 3. Consume SSE stream
-      const userEmail = session?.user?.email || 'anonymous';
-      const stream = api.streamChat(sessionId, question, retrievalMode, userEmail);
+      if (!token) throw new Error('Not authenticated');
+      const stream = api.streamChat(token, notebookId, question, retrievalMode);
       
       for await (const event of stream) {
         if (event.token) {

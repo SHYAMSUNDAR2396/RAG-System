@@ -31,7 +31,9 @@ class QueryVariations(BaseModel):
 
 # ─── Retrieval Strategies ───────────────────────────────────────
 
-def retrieve_similarity(query: str, k: int = None) -> list[tuple[Document, float]]:
+def retrieve_similarity(
+    query: str, notebook_id: str, k: int = None
+) -> list[tuple[Document, float]]:
     """Retrieve documents using basic cosine similarity search.
 
     Returns the top-k documents ranked by embedding cosine similarity.
@@ -44,12 +46,14 @@ def retrieve_similarity(query: str, k: int = None) -> list[tuple[Document, float
         List of (Document, relevance_score) tuples, highest first.
     """
     k = k or settings.default_k
-    vectorstore = get_vectorstore()
+    vectorstore = get_vectorstore(notebook_id)
     results = vectorstore.similarity_search_with_relevance_scores(query, k=k)
     return results
 
 
-def retrieve_mmr(query: str, k: int = None) -> list[tuple[Document, float]]:
+def retrieve_mmr(
+    query: str, notebook_id: str, k: int = None
+) -> list[tuple[Document, float]]:
     """Retrieve documents using Maximum Marginal Relevance.
 
     Balances relevance with diversity: lambda_mult=1.0 is pure relevance,
@@ -63,7 +67,7 @@ def retrieve_mmr(query: str, k: int = None) -> list[tuple[Document, float]]:
         List of (Document, relevance_score) tuples.
     """
     k = k or settings.default_k
-    vectorstore = get_vectorstore()
+    vectorstore = get_vectorstore(notebook_id)
 
     # MMR search returns docs without scores
     mmr_docs = vectorstore.max_marginal_relevance_search(
@@ -118,7 +122,9 @@ Return {n} alternative queries."""
         return [query]
 
 
-def retrieve_multi_query(query: str, k: int = None) -> list[tuple[Document, float]]:
+def retrieve_multi_query(
+    query: str, notebook_id: str, k: int = None
+) -> list[tuple[Document, float]]:
     """Retrieve documents using LLM-generated query variations.
 
     Generates 3 alternative phrasings, retrieves k docs per variation,
@@ -132,7 +138,7 @@ def retrieve_multi_query(query: str, k: int = None) -> list[tuple[Document, floa
         List of (Document, relevance_score) tuples, deduplicated.
     """
     k = k or settings.default_k
-    vectorstore = get_vectorstore()
+    vectorstore = get_vectorstore(notebook_id)
     variations = _generate_query_variations(query, n=3)
     logger.info("Multi-query variations: %s", variations)
 
@@ -151,7 +157,9 @@ def retrieve_multi_query(query: str, k: int = None) -> list[tuple[Document, floa
     return all_results
 
 
-def retrieve_rrf(query: str, k: int = None) -> list[tuple[Document, float]]:
+def retrieve_rrf(
+    query: str, notebook_id: str, k: int = None
+) -> list[tuple[Document, float]]:
     """Retrieve documents using Reciprocal Rank Fusion across query variations.
 
     Generates 3 query variations, retrieves ranked lists for each,
@@ -165,7 +173,7 @@ def retrieve_rrf(query: str, k: int = None) -> list[tuple[Document, float]]:
         List of (Document, rrf_score) tuples, highest first.
     """
     k = k or settings.default_k
-    vectorstore = get_vectorstore()
+    vectorstore = get_vectorstore(notebook_id)
     variations = _generate_query_variations(query, n=3)
     logger.info("RRF query variations: %s", variations)
 
@@ -189,7 +197,9 @@ def retrieve_rrf(query: str, k: int = None) -> list[tuple[Document, float]]:
     return sorted_results[:k]
 
 
-def retrieve_hybrid_rerank(query: str, k: int = None) -> list[tuple[Document, float]]:
+def retrieve_hybrid_rerank(
+    query: str, notebook_id: str, k: int = None
+) -> list[tuple[Document, float]]:
     """Retrieve using the advanced multi-query RRF + Hybrid + Rerank pipeline.
     
     1. Generates 4 query variations (+1 original = 5 queries).
@@ -199,7 +209,7 @@ def retrieve_hybrid_rerank(query: str, k: int = None) -> list[tuple[Document, fl
     5. Reranks the top 5 using SBERT CrossEncoder and returns the top 3 perfect chunks.
     """
     k = k or 3  # Return top 3 perfect chunks by default
-    vectorstore = get_vectorstore()
+    vectorstore = get_vectorstore(notebook_id)
     
     # 1. Generate query variations
     variations = _generate_query_variations(query, n=4)
@@ -291,7 +301,26 @@ RETRIEVAL_FUNCTIONS = {
 }
 
 
-def retrieve(query: str, mode: RetrievalMode, k: int = None) -> list[tuple[Document, float]]:
+def _filter_by_doc_ids(
+    results: list[tuple[Document, float]], doc_ids: list[str] | None
+) -> list[tuple[Document, float]]:
+    if not doc_ids:
+        return results
+    allowed = set(doc_ids)
+    return [
+        (doc, score)
+        for doc, score in results
+        if doc.metadata.get("doc_id") in allowed
+    ]
+
+
+def retrieve(
+    query: str,
+    mode: RetrievalMode,
+    notebook_id: str,
+    k: int = None,
+    doc_ids: list[str] | None = None,
+) -> list[tuple[Document, float]]:
     """Retrieve relevant documents using the specified strategy.
 
     Args:
@@ -303,7 +332,8 @@ def retrieve(query: str, mode: RetrievalMode, k: int = None) -> list[tuple[Docum
         List of (Document, relevance_score) tuples.
     """
     fn = RETRIEVAL_FUNCTIONS[mode]
-    results = fn(query, k=k)
+    results = fn(query, notebook_id, k=k)
+    results = _filter_by_doc_ids(results, doc_ids)
     logger.info("Retrieved %d docs using mode=%s for query='%s'", len(results), mode, query[:80])
     
     # Print the retrieved 3 docs

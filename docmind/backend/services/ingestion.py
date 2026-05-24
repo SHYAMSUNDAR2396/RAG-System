@@ -14,7 +14,6 @@ from typing import Optional, List
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
-from langchain_ollama import ChatOllama
 from langchain_core.messages import HumanMessage
 
 from unstructured.partition.pdf import partition_pdf
@@ -41,26 +40,72 @@ def get_embedding_model() -> HuggingFaceEmbeddings:
     return _embedding_model
 
 
-# ─── Shared ChromaDB vector store ────────────────────────────────
+# ─── Per-notebook ChromaDB vector stores ─────────────────────────
 
-_vectorstore: Optional[Chroma] = None
+_vectorstore_cache: dict[str, Chroma] = {}
+_chroma_client = None
 
 
-def get_vectorstore() -> Chroma:
-    global _vectorstore
-    if _vectorstore is None:
-        _vectorstore = Chroma(
-            collection_name="docmind",
+def _collection_name(notebook_id: str) -> str:
+    safe = notebook_id.replace("-", "_")
+    name = f"{settings.chroma_collection_prefix}_{safe}"
+    return name[:63]
+
+
+def _get_chroma_client():
+    global _chroma_client
+    if _chroma_client is not None:
+        return _chroma_client
+    if settings.chroma_api_key and settings.chroma_tenant and settings.chroma_database:
+        import chromadb
+        _chroma_client = chromadb.CloudClient(
+            api_key=settings.chroma_api_key,
+            tenant=settings.chroma_tenant,
+            database=settings.chroma_database,
+        )
+        logger.info("Using ChromaDB Cloud")
+    return _chroma_client
+
+
+def get_vectorstore(notebook_id: str) -> Chroma:
+    """Return Chroma collection isolated per notebook."""
+    if notebook_id in _vectorstore_cache:
+        return _vectorstore_cache[notebook_id]
+
+    collection = _collection_name(notebook_id)
+    client = _get_chroma_client()
+
+    if client is not None:
+        vs = Chroma(
+            client=client,
+            collection_name=collection,
+            embedding_function=get_embedding_model(),
+            collection_metadata={"hnsw:space": "cosine"},
+        )
+    else:
+        vs = Chroma(
+            collection_name=collection,
             embedding_function=get_embedding_model(),
             persist_directory=settings.chroma_persist_dir,
             collection_metadata={"hnsw:space": "cosine"},
         )
-    return _vectorstore
+
+    _vectorstore_cache[notebook_id] = vs
+    return vs
 
 
-# ─── Document metadata store (in-memory) ────────────────────────
-
-document_registry: dict[str, dict] = {}
+def _base_chunk_metadata(
+    doc_id: str, filename: str, notebook_id: str, user_id: str, i: int, **extra
+) -> dict:
+    meta = {
+        "source": filename,
+        "chunk_index": i,
+        "doc_id": doc_id,
+        "notebook_id": notebook_id,
+        "user_id": user_id,
+    }
+    meta.update(extra)
+    return meta
 
 
 # ─── File Parsing & Chunking ─────────────────────────────────────
@@ -114,6 +159,8 @@ def separate_content_types(chunk):
 
 def create_ai_enhanced_summary(text: str, tables: List[str], images: List[str]) -> str:
     try:
+        from langchain_ollama import ChatOllama
+
         llm = ChatOllama(
             model=settings.llm_model, 
             base_url=settings.ollama_base_url,
@@ -184,9 +231,15 @@ def summarise_chunks(chunks) -> List[Document]:
 
 # ─── Main Ingestion Pipeline ────────────────────────────────────
 
-def ingest_document(file_path: str, filename: str) -> dict:
-    doc_id = str(uuid.uuid4())
-    logger.info("Ingesting '%s', doc_id=%s", filename, doc_id)
+def ingest_document(
+    file_path: str,
+    filename: str,
+    notebook_id: str,
+    user_id: str,
+    doc_id: str | None = None,
+) -> dict:
+    doc_id = doc_id or str(uuid.uuid4())
+    logger.info("Ingesting '%s', doc_id=%s, notebook=%s", filename, doc_id, notebook_id)
 
     elements = partition_document(file_path)
     if not elements:
@@ -197,55 +250,193 @@ def ingest_document(file_path: str, filename: str) -> dict:
     logger.info("Created %d AI enhanced chunks from '%s'", len(chunks), filename)
 
     for i, chunk in enumerate(chunks):
-        chunk.metadata.update({
-            "source": filename,
-            "chunk_index": i,
-            "doc_id": doc_id,
-        })
+        chunk.metadata.update(
+            _base_chunk_metadata(doc_id, filename, notebook_id, user_id, i)
+        )
 
-    vectorstore = get_vectorstore()
+    vectorstore = get_vectorstore(notebook_id)
     ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
     vectorstore.add_documents(documents=chunks, ids=ids)
 
-    doc_meta = {
+    return {
         "doc_id": doc_id,
         "filename": filename,
         "chunk_count": len(chunks),
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "source_type": "file",
+        "notebook_id": notebook_id,
+        "user_id": user_id,
+        "status": "ready",
     }
-    document_registry[doc_id] = doc_meta
-
-    logger.info("Successfully ingested '%s': %d chunks stored", filename, len(chunks))
-    return doc_meta
 
 
-def delete_document(doc_id: str) -> bool:
-    if doc_id not in document_registry:
-        return False
-
-    vectorstore = get_vectorstore()
-    doc_meta = document_registry[doc_id]
-    chunk_count = doc_meta["chunk_count"]
-
-    # Delete by IDs
+def delete_document_vectors(
+    doc_id: str, chunk_count: int, notebook_id: str
+) -> None:
+    vectorstore = get_vectorstore(notebook_id)
     ids_to_delete = [f"{doc_id}_chunk_{i}" for i in range(chunk_count)]
     try:
         vectorstore.delete(ids=ids_to_delete)
     except Exception as e:
         logger.error("Error deleting chunks for doc_id=%s: %s", doc_id, e)
 
-    del document_registry[doc_id]
-    logger.info("Deleted document doc_id=%s (%s)", doc_id, doc_meta["filename"])
-    return True
 
-
-def list_documents() -> list[dict]:
-    return list(document_registry.values())
-
-
-def get_chroma_doc_count() -> int:
+def delete_notebook_collection(notebook_id: str) -> None:
+    """Remove cached vectorstore and delete Chroma collection for a notebook."""
+    _vectorstore_cache.pop(notebook_id, None)
+    collection = _collection_name(notebook_id)
+    client = _get_chroma_client()
     try:
-        vs = get_vectorstore()
-        return vs._collection.count()
+        if client is not None:
+            client.delete_collection(name=collection)
+        else:
+            vs = Chroma(
+                collection_name=collection,
+                embedding_function=get_embedding_model(),
+                persist_directory=settings.chroma_persist_dir,
+            )
+            vs.delete_collection()
+    except Exception as e:
+        logger.warning("Could not delete collection %s: %s", collection, e)
+
+
+def get_chroma_doc_count(notebook_id: str | None = None) -> int:
+    try:
+        if notebook_id:
+            return get_vectorstore(notebook_id)._collection.count()
+        return 0
     except Exception:
         return 0
+
+
+# ─── Docling pipeline (ingestion_pipeline.py) ───────────────────
+
+def ingest_with_docling(
+    file_path: str,
+    filename: str,
+    notebook_id: str,
+    user_id: str,
+    doc_id: str | None = None,
+) -> dict:
+    """Ingest a single file using Docling + recursive chunking."""
+    from services.ingestion_pipeline import load_single_file, split_documents
+
+    doc_id = doc_id or str(uuid.uuid4())
+    logger.info("Docling ingest '%s', doc_id=%s", filename, doc_id)
+
+    doc = load_single_file(file_path)
+    chunks = split_documents([doc])
+
+    for i, chunk in enumerate(chunks):
+        chunk.metadata.update(
+            _base_chunk_metadata(doc_id, filename, notebook_id, user_id, i)
+        )
+
+    vectorstore = get_vectorstore(notebook_id)
+    ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
+    vectorstore.add_documents(documents=chunks, ids=ids)
+
+    return {
+        "doc_id": doc_id,
+        "filename": filename,
+        "chunk_count": len(chunks),
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "source_type": "file",
+        "notebook_id": notebook_id,
+        "user_id": user_id,
+        "status": "ready",
+    }
+
+
+def ingest_text_content(
+    title: str, content: str, notebook_id: str, user_id: str
+) -> dict:
+    """Ingest raw text into the vector store."""
+    from services.ingestion_pipeline import split_documents
+
+    doc_id = str(uuid.uuid4())
+    doc = Document(page_content=content, metadata={"source": title})
+    chunks = split_documents([doc])
+
+    for i, chunk in enumerate(chunks):
+        chunk.metadata.update(
+            _base_chunk_metadata(doc_id, title, notebook_id, user_id, i)
+        )
+
+    vectorstore = get_vectorstore(notebook_id)
+    ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
+    vectorstore.add_documents(documents=chunks, ids=ids)
+
+    return {
+        "doc_id": doc_id,
+        "filename": title,
+        "chunk_count": len(chunks),
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "source_type": "text",
+        "notebook_id": notebook_id,
+        "user_id": user_id,
+        "status": "ready",
+    }
+
+
+def ingest_url(
+    url: str, notebook_id: str, user_id: str, title: str | None = None
+) -> dict:
+    """Fetch URL content and ingest."""
+    import re
+    import httpx
+    from bs4 import BeautifulSoup
+
+    doc_id = str(uuid.uuid4())
+    display_name = title or url
+
+    with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+        response = client.get(url, headers={"User-Agent": "DocMind/1.0"})
+        response.raise_for_status()
+
+    soup = BeautifulSoup(response.text, "html.parser")
+    for tag in soup(["script", "style", "nav", "footer", "header"]):
+        tag.decompose()
+    text = soup.get_text(separator="\n", strip=True)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    if len(text) < 50:
+        raise ValueError("Could not extract enough text from URL")
+
+    from services.ingestion_pipeline import split_documents
+
+    doc = Document(page_content=text, metadata={"source": url})
+    chunks = split_documents([doc])
+
+    for i, chunk in enumerate(chunks):
+        chunk.metadata.update(
+            _base_chunk_metadata(
+                doc_id, display_name, notebook_id, user_id, i, url=url
+            )
+        )
+
+    vectorstore = get_vectorstore(notebook_id)
+    ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
+    vectorstore.add_documents(documents=chunks, ids=ids)
+
+    return {
+        "doc_id": doc_id,
+        "filename": display_name,
+        "chunk_count": len(chunks),
+        "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        "source_type": "url",
+        "notebook_id": notebook_id,
+        "user_id": user_id,
+        "status": "ready",
+    }
+
+
+def pick_ingestion_method(filename: str) -> str:
+    """Return 'docling' or 'unstructured' based on file type."""
+    ext = os.path.splitext(filename)[1].lower()
+    if ext == ".pdf":
+        return "unstructured"
+    from services.ingestion_pipeline import SUPPORTED_EXTENSIONS
+    if ext in SUPPORTED_EXTENSIONS:
+        return "docling"
+    return "docling"

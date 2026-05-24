@@ -14,7 +14,16 @@ from pydantic import ValidationError
 
 from config import settings
 from models.schemas import DocumentResponse, DocumentListResponse, ErrorResponse
-from services.ingestion import ingest_document, delete_document, list_documents
+from services.ingestion import (
+    ingest_document,
+    ingest_with_docling,
+    ingest_text_content,
+    ingest_url,
+    pick_ingestion_method,
+    delete_document,
+    list_documents,
+)
+from models.schemas import TextIngestRequest, UrlIngestRequest
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +48,11 @@ async def upload_document(
         with open(temp_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
             
-        # Run ingestion pipeline
-        doc_meta = ingest_document(
-            file_path=temp_path,
-            filename=file.filename,
-        )
+        method = pick_ingestion_method(file.filename)
+        if method == "unstructured":
+            doc_meta = ingest_document(file_path=temp_path, filename=file.filename)
+        else:
+            doc_meta = ingest_with_docling(file_path=temp_path, filename=file.filename)
         
         return DocumentResponse(**doc_meta)
         
@@ -67,6 +76,32 @@ async def get_documents():
     """List all uploaded documents."""
     docs = list_documents()
     return DocumentListResponse(documents=[DocumentResponse(**d) for d in docs])
+
+
+@router.post("/text", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
+async def ingest_text(body: TextIngestRequest):
+    """Ingest raw text as a research source."""
+    try:
+        doc_meta = ingest_text_content(title=body.title, content=body.content)
+        return DocumentResponse(**doc_meta)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception("Text ingestion failed")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/url", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
+async def ingest_from_url(body: UrlIngestRequest):
+    """Scrape and ingest content from a URL."""
+    try:
+        doc_meta = ingest_url(url=body.url, title=body.title)
+        return DocumentResponse(**doc_meta)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception("URL ingestion failed")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,5 +1,6 @@
 import { useAppStore } from '@/lib/store';
 import { api } from '@/lib/api';
+import { useSession } from 'next-auth/react';
 import { Sparkles } from 'lucide-react';
 
 const FALLBACK_QUESTIONS = [
@@ -9,7 +10,9 @@ const FALLBACK_QUESTIONS = [
 ];
 
 export function SuggestedQuestions() {
-  const { documents, addMessage, setIsStreaming, sessionId, appendToMessage, updateMessage, setCurrentSources, retrievalMode } = useAppStore();
+  const { documents, addMessage, setIsStreaming, notebookId, appendToMessage, updateMessage, setCurrentSources, retrievalMode } = useAppStore();
+  const { data: session } = useSession();
+  const token = session?.accessToken as string | undefined;
 
   // Generate questions based on document titles if available
   let questions = [...FALLBACK_QUESTIONS];
@@ -30,7 +33,8 @@ export function SuggestedQuestions() {
     setIsStreaming(true);
 
     try {
-      const stream = api.streamChat(sessionId, question, retrievalMode);
+      if (!token) return;
+      const stream = api.streamChat(token, notebookId, question, retrievalMode);
       for await (const event of stream) {
         if (event.token) appendToMessage(assistantMsgId, event.token);
         if (event.done) {

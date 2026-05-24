@@ -12,8 +12,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "DocMind | RAG Assistant",
-  description: "Chat with your documents using advanced RAG strategies.",
+  title: "Research Studio | DocMind",
+  description: "AI-native research environment — synthesize sources into insights.",
 };
 
 export default function RootLayout({
@@ -22,8 +22,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className={`${inter.variable} ${jetbrainsMono.variable} font-sans antialiased`}>
+    <html lang="en" className="dark">
+      <body className={`${inter.variable} ${jetbrainsMono.variable} font-sans antialiased bg-surface text-on-surface`}>
         <Providers>
           <TooltipProvider>
             {children}

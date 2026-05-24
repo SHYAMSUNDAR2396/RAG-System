@@ -6,8 +6,9 @@ In a multi-tenant app, these would be user-specific. Here, they just
 demonstrate dynamic config capability.
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from config import settings
+from dependencies.auth import CurrentUser, get_current_user
 from models.schemas import SettingsResponse, SettingsUpdateRequest
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -23,13 +24,16 @@ _current_defaults = {
 
 
 @router.get("", response_model=SettingsResponse)
-async def get_settings():
+async def get_settings(_user: CurrentUser = Depends(get_current_user)):
     """Get current default settings."""
     return SettingsResponse(**_current_defaults)
 
 
 @router.put("", response_model=SettingsResponse)
-async def update_settings(update: SettingsUpdateRequest):
+async def update_settings(
+    update: SettingsUpdateRequest,
+    _user: CurrentUser = Depends(get_current_user),
+):
     """Update default settings."""
     if update.retrieval_mode is not None:
         _current_defaults["retrieval_mode"] = update.retrieval_mode

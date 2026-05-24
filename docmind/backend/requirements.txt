@@ -9,6 +9,7 @@ langchain-chroma
 langchain-google-genai
 langchain-experimental
 langchain-huggingface
+langchain-ollama
 chromadb
 sentence-transformers
 unstructured[all-docs]
@@ -17,3 +18,11 @@ sse-starlette
 rank_bm25
 langchain-cohere
 langchain-classic
+langchain-text-splitters
+docling
+httpx
+beautifulsoup4
+PyJWT
+bcrypt
+motor
+email-validator
