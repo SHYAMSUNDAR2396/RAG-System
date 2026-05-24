@@ -1,3 +1,22 @@
 .env
 venv/
 docmind/backend/.venv
+
+# Python compilation cache
+__pycache__/
+*.pyc
+
+# Local databases and ChromaDB
+chroma_db/
+db/
+dbv1/
+dbv2/
+docmind/backend/chroma_db/
+docmind/backend/uploads/
+
+# Frontend builds and dependencies
+node_modules/
+docmind/frontend/.next/
+
+# OS files
+.DS_Store
