@@ -46,8 +46,9 @@ export function SuggestedQuestions() {
           }
         }
       }
-    } catch (e: any) {
-      updateMessage(assistantMsgId, { content: `**Error:** ${e.message}`, isStreaming: false });
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : 'Unknown error';
+      updateMessage(assistantMsgId, { content: `**Error:** ${errorMessage}`, isStreaming: false });
     } finally {
       setIsStreaming(false);
     }

@@ -79,9 +79,10 @@ export function ChatInput() {
           }
         }
       }
-    } catch (e: any) {
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : 'Connection failed';
       updateMessage(assistantMsgId, { 
-        content: `**Error:** ${e.message || 'Connection failed'}`, 
+        content: `**Error:** ${errorMessage}`, 
         isStreaming: false 
       });
     } finally {

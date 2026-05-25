@@ -4,19 +4,27 @@ import { api } from '@/lib/api';
 import { FileText, Trash2, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { useSession } from 'next-auth/react';
 
 export function DocumentCard({ document }: { document: Document }) {
-  const { removeDocument } = useAppStore();
+  const { removeDocument, notebookId } = useAppStore();
+  const { data: session } = useSession();
+  const token = session?.accessToken as string | undefined;
   const [isDeleting, setIsDeleting] = useState(false);
 
   const handleDelete = async () => {
+    if (!token) {
+      toast.error('Not authenticated');
+      return;
+    }
     setIsDeleting(true);
     try {
-      await api.deleteDocument(document.doc_id);
+      await api.deleteDocument(token, notebookId, document.doc_id);
       removeDocument(document.doc_id);
       toast.success(`${document.filename} removed`);
-    } catch (e: any) {
-      toast.error(`Failed to delete: ${e.message}`);
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : 'Unknown error';
+      toast.error(`Failed to delete: ${errorMessage}`);
       setIsDeleting(false);
     }
   };

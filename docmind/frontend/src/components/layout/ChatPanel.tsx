@@ -24,7 +24,7 @@ export function ChatPanel({ className }: { className?: string }) {
       await api.clearHistory(token, notebookId);
       clearChat();
       toast.success('Chat history cleared');
-    } catch (e) {
+    } catch {
       toast.error('Failed to clear chat');
     }
   };
@@ -79,7 +79,7 @@ export function ChatPanel({ className }: { className?: string }) {
                 Ask anything about your documents
               </h3>
               <p className="text-slate-500 mb-8 max-w-md">
-                DocMind uses advanced RAG strategies to find exactly what you're looking for.
+                DocMind uses advanced RAG strategies to find exactly what you&apos;re looking for.
               </p>
               <SuggestedQuestions />
             </div>

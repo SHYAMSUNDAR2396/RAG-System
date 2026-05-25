@@ -19,6 +19,7 @@ export interface Document {
   uploaded_at: string;
   source_type?: SourceType;
   status?: DocumentStatus;
+  strategy?: string;
 }
 
 export interface Note {

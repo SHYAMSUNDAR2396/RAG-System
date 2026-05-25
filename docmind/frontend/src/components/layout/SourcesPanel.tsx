@@ -1,7 +1,7 @@
 import { useAppStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
 import { ScrollArea } from '../ui/scroll-area';
-import { FileText, Search, X } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 export function SourcesPanel({ className }: { className?: string }) {

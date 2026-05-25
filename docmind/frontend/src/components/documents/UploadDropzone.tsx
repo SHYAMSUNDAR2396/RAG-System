@@ -3,6 +3,7 @@ import { useAppStore } from '@/lib/store';
 import { api } from '@/lib/api';
 import { UploadCloud, File, X, CheckCircle2, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useSession } from 'next-auth/react';
 
 export function UploadDropzone() {
   const [isOpen, setIsOpen] = useState(false);
@@ -10,7 +11,9 @@ export function UploadDropzone() {
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   
-  const { addDocument } = useAppStore();
+  const { addDocument, notebookId } = useAppStore();
+  const { data: session } = useSession();
+  const token = session?.accessToken as string | undefined;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -27,18 +30,23 @@ export function UploadDropzone() {
 
   const handleUpload = async () => {
     if (!file) return;
+    if (!token) {
+      toast.error('Not authenticated');
+      return;
+    }
     
     setIsUploading(true);
     const toastId = toast.loading('Processing document...');
     
     try {
-      const doc = await api.uploadDocument(file);
+      const doc = await api.uploadDocument(token, notebookId, file);
       addDocument(doc);
       toast.success(`Document processed — ${doc.chunk_count} chunks created`, { id: toastId });
       setFile(null);
       setIsOpen(false);
-    } catch (e: any) {
-      toast.error(`Upload failed: ${e.message}`, { id: toastId });
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : 'Unknown error';
+      toast.error(`Upload failed: ${errorMessage}`, { id: toastId });
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
