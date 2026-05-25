@@ -197,10 +197,15 @@ def summarise_chunks(chunks) -> List[Document]:
     logger.info("Processing %d chunks with AI Summaries...", len(chunks))
     langchain_documents = []
     
+    import os
+    disable_summaries = os.getenv("DISABLE_AI_SUMMARIES", "false").lower() == "true"
+    if disable_summaries:
+        logger.info("AI summaries are disabled via DISABLE_AI_SUMMARIES. Bypassing LLM summary generation.")
+    
     for i, chunk in enumerate(chunks):
         content_data = separate_content_types(chunk)
         
-        if content_data['tables'] or content_data['images']:
+        if not disable_summaries and (content_data['tables'] or content_data['images']):
             logger.info("Creating AI summary for mixed content (chunk %d)...", i+1)
             enhanced_content = create_ai_enhanced_summary(
                 content_data['text'],

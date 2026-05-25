@@ -7,10 +7,14 @@ logger = logging.getLogger(__name__)
 def get_llm(temperature: float = 0.3) -> BaseChatModel:
     """Return the configured LLM.
     
-    If GOOGLE_API_KEY is configured, returns ChatGoogleGenerativeAI (gemini-2.5-flash).
-    Otherwise, falls back to local ChatOllama.
+    Checks the LLM_PROVIDER env variable ('gemini' or 'ollama').
+    Defaults to 'gemini' if GOOGLE_API_KEY is set, otherwise 'ollama'.
     """
-    if settings.google_api_key:
+    import os
+    default_provider = "gemini" if settings.google_api_key else "ollama"
+    provider = os.getenv("LLM_PROVIDER", default_provider).lower()
+
+    if provider == "gemini" and settings.google_api_key:
         try:
             from langchain_google_genai import ChatGoogleGenerativeAI
             logger.info("Using Google Gemini API (gemini-2.5-flash)")
