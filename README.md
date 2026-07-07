@@ -1,240 +1,258 @@
-# 🔍 RAG — Semantic Document Retrieval System
+# DocMind
 
-A comprehensive **Retrieval-Augmented Generation (RAG)** system that demonstrates the full pipeline from document ingestion to answer generation. This project explores multiple chunking strategies, retrieval methods, re-ranking techniques, and LLM-powered answer generation using LangChain, ChromaDB, and Google Gemini.
+> DocMind — a lightweight RAG (Retrieval-Augmented Generation) application combining a Next.js frontend, FastAPI backend, vector DB (Chroma), metadata store (MongoDB), and local LLM runtime (Ollama) with flexible providers.
 
----
+**Architecture diagram**
 
-## 📐 Architecture Overview
+```mermaid
+flowchart LR
+  Browser["User (Browser / Client)"]
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        DOCUMENT SOURCES                        │
-│   docs/Google.txt · Microsoft.txt · Nvidia.txt · SpaceX.txt    │
-│   docs/Tesla.txt · docs/attention-is-all-you-need.pdf          │
-└──────────────────────────┬──────────────────────────────────────┘
-                           │
-           ┌───────────────▼───────────────┐
-           │     1. CHUNKING STRATEGIES     │
-           │  ┌───────────────────────────┐ │
-           │  │ Recursive Character Split │◄├── recursive_character_text_spliiter.py
-           │  │ Semantic Chunking         │◄├── semantic_chunking.py
-           │  │ Agentic Chunking (LLM)    │◄├── agentic_chunking.py
-           │  └───────────────────────────┘ │
-           └───────────────┬───────────────┘
-                           │
-           ┌───────────────▼───────────────┐
-           │    2. INGESTION PIPELINE       │
-           │  Load → Split → Embed → Store │◄── ingetion_pipeline.py
-           │  (PDF pipeline)               │◄── multi_model_rag.ipynb
-           └───────────────┬───────────────┘
-                           │
-                    ┌──────▼──────┐
-                    │  ChromaDB   │
-                    │  Vector DB  │
-                    │  (db/ dbv1/)│
-                    └──────┬──────┘
-                           │
-           ┌───────────────▼───────────────┐
-           │     3. RETRIEVAL METHODS       │
-           │  ┌───────────────────────────┐ │
-           │  │ Similarity Search         │ │
-           │  │ Score Threshold           │◄├── retrieval_methods.py
-           │  │ MMR (Max Marginal Relev.) │ │
-           │  ├───────────────────────────┤ │
-           │  │ Multi-Query Retrieval     │◄├── multi_query_retrieval.py
-           │  │ Reciprocal Rank Fusion    │◄├── reciprocal_rank_fusion.py
-           │  │ Hybrid Search (BM25+Vec)  │◄├── hybrid_search.ipynb
-           │  └───────────────────────────┘ │
-           └───────────────┬───────────────┘
-                           │
-           ┌───────────────▼───────────────┐
-           │      4. RE-RANKING             │
-           │  Cohere Rerank v3             │◄── reranker.ipynb
-           └───────────────┬───────────────┘
-                           │
-           ┌───────────────▼───────────────┐
-           │    5. ANSWER GENERATION        │
-           │  ┌───────────────────────────┐ │
-           │  │ Single-turn QA            │◄├── answer_generation.py
-           │  │ Interactive Retrieval QA  │◄├── retrieval_pipeline.py
-           │  │ History-Aware Chat        │◄├── history_aware_generation.py
-           │  └───────────────────────────┘ │
-           └───────────────────────────────┘
+  subgraph Frontend [Next.js Frontend]
+    FE["Next.js App\n(/frontend)"]
+  end
+
+  subgraph Backend [FastAPI Backend]
+    API["FastAPI App\n(main.py)"]
+    subgraph Routers [Routers]
+      RAuth["auth"]
+      RNotebooks["notebooks"]
+      RChat["chat"]
+      RDocs["documents"]
+      RSettings["settings"]
+    end
+    subgraph Services [Services]
+      SAuth["auth"]
+      SIngestion["ingestion /\ningestion_pipeline"]
+      SRetrieval["retrieval"]
+      SLLM["llm / generation"]
+      SSynthesis["synthesis"]
+      SDocsStore["documents_store"]
+    end
+  end
+
+  subgraph Infra [Infrastructure]
+    Mongo[("MongoDB\nmetadata & sessions")]
+    Chroma[("ChromaDB\nvector store per notebook")]
+    Ollama["Ollama\n(local LLM)"]
+    External["External LLM APIs\n(OpenAI, HF, Cohere)"]
+  end
+
+  Browser -->|HTTP / WebSocket| FE
+  FE -->|REST / WebSocket| API
+  API --> RAuth & RNotebooks & RChat & RDocs & RSettings
+  RAuth --> SAuth
+  RNotebooks --> SIngestion
+  RDocs --> SIngestion & SDocsStore
+  RChat --> SRetrieval --> SSynthesis --> SLLM
+  RSettings --> SDocsStore
+
+  SAuth -->|users/sessions| Mongo
+  SIngestion -->|metadata| Mongo
+  SIngestion -->|embeddings| Chroma
+  SRetrieval -->|similarity search| Chroma
+  SDocsStore -->|doc metadata| Mongo
+  SLLM -->|local inference| Ollama
+  SLLM -->|optional provider| External
+
+  classDef infra fill:#f9f,stroke:#333,stroke-width:1px;
+  class Infra infra;
 ```
 
----
+**Workflow diagram (upload → query)**
 
-## 🗂 Project Structure
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant FE as Next.js Frontend
+  participant API as FastAPI Backend
+  participant Ing as Ingestion Service
+  participant Ret as Retrieval Service
+  participant LLM as LLM Service
+  participant Chroma as ChromaDB
+  participant Mongo as MongoDB
 
-```
-RAG/
-├── docs/                                  # Source documents
-│   ├── Google.txt
-│   ├── Microsoft.txt
-│   ├── Nvidia.txt
-│   ├── SpaceX.txt
-│   ├── Tesla.txt
-│   └── attention-is-all-you-need.pdf
-│
-├── db/chroma_db/                          # Vector store (text docs)
-├── dbv1/chroma_db/                        # Vector store (PDF pipeline)
-│
-├── recursive_character_text_spliiter.py   # Chunking strategy 1
-├── semantic_chunking.py                   # Chunking strategy 2
-├── agentic_chunking.py                    # Chunking strategy 3
-│
-├── ingetion_pipeline.py                   # Text document ingestion
-├── multi_model_rag.ipynb                  # PDF ingestion + multimodal RAG
-│
-├── retrieval_methods.py                   # Basic retrieval strategies
-├── multi_query_retrieval.py               # LLM-generated query variations
-├── reciprocal_rank_fusion.py              # RRF scoring across queries
-├── hybrid_search.ipynb                    # BM25 + vector hybrid search
-├── reranker.ipynb                         # Cohere reranking pipeline
-│
-├── answer_generation.py                   # Single-turn RAG answer
-├── retrieval_pipeline.py                  # Interactive retrieval + QA
-├── history_aware_generation.py            # Multi-turn conversational RAG
-│
-├── chunks_export.json                     # Exported chunk data
-├── rag_results.json                       # Sample RAG query results
-├── .env                                   # API keys (GOOGLE_API_KEY, etc.)
-└── requirements.txt                       # (optional) Python dependencies
+  U->>FE: Upload document
+  FE->>API: POST /notebooks/{id}/documents
+  API->>Ing: partition + chunk + embed
+  Ing->>Chroma: write chunk embeddings
+  Ing->>Mongo: write document metadata
+  API-->>FE: upload complete
+
+  U->>FE: Ask question
+  FE->>API: POST /notebooks/{id}/query
+  API->>Ret: retrieve(query)
+  Ret->>Chroma: similarity/MMR/hybrid search
+  Chroma-->>Ret: top-k chunks
+  Ret-->>API: ranked chunks
+  API->>LLM: synthesize(query, chunks)
+  LLM-->>API: answer
+  API->>Mongo: append chat message
+  API-->>FE: answer
+  FE-->>U: render response
 ```
 
----
+**Data flow diagram**
 
-## ⚙️ Setup
+```mermaid
+flowchart TD
+  A[User uploads file] --> B[Backend: partition & chunk]
+  B --> C{DISABLE_AI_SUMMARIES?}
+  C -->|false| D[LLM-enhanced chunk summaries]
+  C -->|true| E[Skip summaries]
+  D --> F[HuggingFace embeddings]
+  E --> F
+  F --> G[(ChromaDB\nper-notebook collection)]
+  B --> H[(MongoDB\ndocument metadata)]
 
-### Prerequisites
+  I[User query] --> J[Retrieval strategy\nsimilarity / MMR / multi-query / RRF / hybrid]
+  J --> G
+  G --> K[Top-k chunks]
+  K --> L[LLM synthesis\nquery + chunks]
+  L --> M[Answer]
+  M --> N[(MongoDB\nchat session)]
+  M --> O[Frontend response]
+```
 
-- Python 3.10+
-- A [Google AI Studio](https://aistudio.google.com/) API key (for Gemini)
-- (Optional) [Cohere](https://cohere.com/) API key for reranking
+**Chunking & reranking diagram**
 
-### Installation
+```mermaid
+flowchart TD
+  subgraph Chunking [Ingestion-time chunking]
+    A[Raw file: pdf/docx/pptx/html/md/txt] --> B[Docling loader\nexport_to_markdown]
+    B --> C[RecursiveCharacterTextSplitter\nchunk_size + chunk_overlap]
+    C --> D[HuggingFace embeddings]
+    D --> E[(ChromaDB\nper-notebook collection)]
+  end
+
+  subgraph Reranking [Query-time hybrid rerank]
+    Q[User query] --> QV[LLM: generate 4 query variations\n+ original = 5 queries]
+    QV --> LOOP{for each of 5 queries}
+    LOOP --> V[Vector search\ntop 20 via Chroma]
+    LOOP --> K[BM25 keyword search\ntop 20]
+    V --> RRF1[Local RRF fusion\nvector + BM25 -> top 3]
+    K --> RRF1
+    RRF1 --> RRF2[Global RRF fusion\nacross 5 queries -> top 5]
+    RRF2 --> CE[SBERT CrossEncoder\nms-marco-MiniLM-L-6-v2]
+    CE --> TOP3[Top 3 reranked chunks]
+  end
+
+  E -.-> V
+  E -.-> K
+  TOP3 --> SYN[LLM synthesis]
+```
+
+Notes:
+- Other retrieval modes (`similarity`, `mmr`, `multi_query`, `rrf`) skip the BM25 + CrossEncoder steps and return chunks straight from vector search/RRF — see [docmind/backend/services/retrieval.py](docmind/backend/services/retrieval.py).
+- Chunking parameters (`default_chunk_size`, `default_chunk_overlap`) are configured in `config.py` — see [docmind/backend/services/ingestion_pipeline.py](docmind/backend/services/ingestion_pipeline.py).
+
+**High-level overview**
+- **Frontend**: Next.js app located at [docmind/frontend](docmind/frontend) — React UI, authentication flows, chat/studio pages, file upload and notebook interfaces.
+- **Backend**: FastAPI app located at [docmind/backend](docmind/backend) — exposes REST endpoints and orchestrates ingestion, retrieval, LLM synthesis, user/session management.
+- **Vector store**: ChromaDB per-notebook vector collections managed by `services.ingestion.get_vectorstore`.
+- **Metadata DB**: MongoDB (async motor client) used for users, notebooks, chat sessions and document metadata (`db/database.py`).
+- **LLM runtime**: Ollama for local model hosting (configured in `docker-compose.yml`). Backend supports other providers via env vars (OpenAI, HF, Cohere).
+
+**Key components & responsibilities**
+- **Routers**: `routers/*.py`—API surface for auth, notebooks and settings.
+- **Ingestion**: `services/ingestion.py` and `services/ingestion_pipeline.py` — file partitioning, chunking, AI-enhanced summaries, embeddings, and vector store writes.
+- **Retrieval**: `services/retrieval.py` — similarity, MMR, multi-query, RRF and hybrid rerank strategies.
+- **LLM layer**: `services/llm.py` & `services/generation.py` — provider-agnostic LLM calls, structured outputs and generation orchestration.
+- **Documents store**: `services/documents_store.py` — helpers for storing and retrieving original document metadata.
+
+**Data flow**
+1. User uploads a file via the frontend -> POST to backend `/notebooks`/documents endpoints.
+2. Backend `ingestion` partitions the file, creates smart chunks, optionally runs AI summaries, and embeds via HuggingFace embeddings.
+3. Chunks and embeddings are stored in a per-notebook Chroma collection; metadata is persisted to MongoDB.
+4. User issues a query via UI -> backend runs retrieval (selected strategy) to get top chunks.
+5. Selected chunks + user query are forwarded to the LLM service for synthesis; final answer returned to frontend and appended to chat session stored in MongoDB.
+
+**Deployment (Docker Compose)**
+- The repository includes a compose manifest at [docmind/docker-compose.yml](docmind/docker-compose.yml). Key services:
+  - `ollama`: local LLM server (exposes 11434)
+  - `backend`: FastAPI app (exposes 8000)
+  - `frontend`: Next.js app (exposes 3000)
+
+Start everything locally:
 
 ```bash
-# Clone the repository
-git clone <repo-url> && cd RAG
-
-# Create a virtual environment
-python -m venv venv
-source venv/bin/activate
-
-# Install dependencies
-pip install langchain langchain-community langchain-chroma langchain-huggingface \
-            langchain-google-genai langchain-experimental langchain-classic \
-            chromadb sentence-transformers python-dotenv pydantic rank_bm25
-
-# For PDF processing (multi_model_rag.ipynb)
-brew install poppler tesseract libmagic        # macOS
-pip install "unstructured[all-docs]"
-
-# For reranking (reranker.ipynb)
-pip install langchain_cohere
+cd docmind
+docker compose up --build
 ```
 
-### Environment Variables
+After startup:
+- Frontend: http://localhost:3000
+- Backend API: http://localhost:8000 (OpenAPI docs: http://localhost:8000/docs)
 
-Create a `.env` file in the project root:
+**Environment variables (examples)**
+Create a `.env` in the `docmind` folder with the following values (sensible defaults shown):
 
 ```env
-GOOGLE_API_KEY=your_google_api_key_here
-COHERE_API_KEY=your_cohere_api_key_here    # optional, for reranker
+MONGO_URI=mongodb://localhost:27017
+GOOGLE_API_KEY=your_google_key
+COHERE_API_KEY=
+OPENAI_API_KEY=
+HF_TOKEN=
+OLLAMA_BASE_URL=http://ollama:11434
+LLM_MODEL=llama3
+LLM_PROVIDER=ollama
+CHROMA_API_KEY=
+CHROMA_TENANT=
+CHROMA_DATABASE=
+CHROMA_COLLECTION_PREFIX=docmind
+CHROMA_PERSIST_DIR=./.chroma
+JWT_SECRET_KEY=change-me
+NEXTAUTH_SECRET=change-me
+DISABLE_AI_SUMMARIES=true
 ```
 
----
+Notes:
+- If `CHROMA_API_KEY` / cloud Chroma settings are provided, the backend will use the Chroma Cloud client; otherwise it will persist locally under `CHROMA_PERSIST_DIR`.
+- `DISABLE_AI_SUMMARIES=true` will skip LLM-enhanced chunk summaries (useful when running without API keys or to reduce costs).
 
-## 📖 File-by-File Walkthrough
+**Local development**
+- Backend:
+  ```bash
+  cd docmind/backend
+  python -m venv .venv
+  source .venv/bin/activate
+  pip install -r requirements.txt
+  uvicorn main:app --reload --host 0.0.0.0 --port 8000
+  ```
+- Frontend:
+  ```bash
+  cd docmind/frontend
+  npm install
+  npm run dev
+  ```
 
-👉 **See [WALKTHROUGH.md](WALKTHROUGH.md) for detailed documentation of every file.**
+**Useful endpoints**
+- Health: `GET /api/health` (see `main.py`).
+- OpenAPI UI: `GET /docs` on the backend.
 
-Quick overview:
+**Development notes & scaling**
+- Vector storage and embeddings are handled per-notebook — consider sharding or separating collections for tenant-scale usage.
+- For production, prefer managed MongoDB (Atlas), and a cloud-hosted Chroma or other vector DB to support concurrency and durability.
+- Ollama is convenient for local inference. Swap to OpenAI/HF/Cohere via env vars for cloud hosting.
+- Indexing large datasets: use background workers / job queue (e.g., Celery / RQ) to avoid blocking request handlers.
 
-| Phase | File | Purpose |
-|-------|------|---------|
-| **Chunking** | `recursive_character_text_spliiter.py` | Recursive separator-based splitting |
-| | `semantic_chunking.py` | Embedding-similarity-based splitting |
-| | `agentic_chunking.py` | LLM-driven topic-boundary splitting |
-| **Ingestion** | `ingetion_pipeline.py` | Text docs → ChromaDB pipeline |
-| | `multi_model_rag.ipynb` | PDF parsing + multimodal RAG |
-| **Retrieval** | `retrieval_methods.py` | Similarity / Threshold / MMR strategies |
-| | `multi_query_retrieval.py` | LLM-generated query variations |
-| | `reciprocal_rank_fusion.py` | RRF scoring across multiple queries |
-| | `hybrid_search.ipynb` | BM25 + vector hybrid search |
-| **Re-Ranking** | `reranker.ipynb` | Cohere cross-encoder reranking |
-| **Generation** | `answer_generation.py` | Single-turn RAG QA |
-| | `retrieval_pipeline.py` | Interactive retrieval + QA |
-| | `history_aware_generation.py` | Multi-turn conversational RAG |
+**Where to look in the code**
+- Backend entry: [docmind/backend/main.py](docmind/backend/main.py)
+- DB client setup: [docmind/backend/db/database.py](docmind/backend/db/database.py)
+- Ingestion and vectorstore: [docmind/backend/services/ingestion.py](docmind/backend/services/ingestion.py)
+- Retrieval strategies: [docmind/backend/services/retrieval.py](docmind/backend/services/retrieval.py)
+- Docker compose: [docmind/docker-compose.yml](docmind/docker-compose.yml)
 
----
-
-## 🔄 Recommended Workflow
-
-For a complete end-to-end run:
-
-```bash
-# 1. Ingest documents into ChromaDB
-python ingetion_pipeline.py
-
-# 2. Try different retrieval methods
-python retrieval_methods.py
-
-# 3. Run multi-query + RRF
-python reciprocal_rank_fusion.py
-
-# 4. Interactive Q&A
-python retrieval_pipeline.py
-
-# 5. Conversational Q&A
-python history_aware_generation.py
-```
-
-For notebook workflows, run in Jupyter:
-1. `multi_model_rag.ipynb` — PDF ingestion pipeline
-2. `hybrid_search.ipynb` — Hybrid retrieval experiments
-3. `reranker.ipynb` — Reranking with Cohere
+**Troubleshooting**
+- If Mongo connection fails, check `MONGO_URI` and container/network reachability.
+- If Chroma calls error, verify `CHROMA_*` env vars or `CHROMA_PERSIST_DIR` permissions.
+- If Ollama fails to serve models, check volume permissions and logs from the `ollama` service.
 
 ---
 
-## 🧰 Tech Stack
+If you'd like, I can also:
+- add a diagram image file exported from the mermaid above,
+- generate a minimal `.env.example` and starter `Makefile`, or
+- update the top-level `README.md` to reference this `docmind/README.md`.
 
-| Component | Technology |
-|-----------|-----------|
-| **LLM** | Google Gemini 2.5 Flash-Lite (via `langchain-google-genai`) |
-| **Embeddings** | HuggingFace `all-MiniLM-L6-v2` (384-dim) |
-| **Vector Store** | ChromaDB (cosine similarity) |
-| **Keyword Search** | BM25 (via `rank_bm25`) |
-| **Reranking** | Cohere Rerank v3 |
-| **PDF Parsing** | Unstructured (`hi_res` strategy) |
-| **Framework** | LangChain |
-
----
-
-## 📝 Sample Queries
-
-These queries work well against the included `docs/` dataset:
-
-- *"What was NVIDIA's first graphics accelerator called?"*
-- *"Which company did NVIDIA acquire to enter the mobile processor market?"*
-- *"How much did Microsoft pay to acquire GitHub?"*
-- *"In what year did Tesla begin production of the Roadster?"*
-- *"What was the name of the autonomous spaceport drone ship?"*
-
----
-
-## ⚠️ Common Issues
-
-| Issue | Fix |
-|-------|-----|
-| `ChatGoogleGenerativeAI has no attribute 'embed_documents'` | Use `GoogleGenerativeAIEmbeddings` for embeddings, not `ChatGoogleGenerativeAI` (chat model ≠ embedding model) |
-| `RateLimitError: 429 insufficient_quota` | Your OpenAI/Gemini API quota is exhausted. Check billing or wait for quota reset |
-| `Cannot find module langchain.retrievers` | Use `langchain_community.retrievers` instead — modules were reorganized in LangChain v0.2+ |
-| ChromaDB `No such file or directory` | Run `ingetion_pipeline.py` first to create the vector store |
-
----
-
-## 📄 License
-
-This project is for educational purposes.
+Created by GitHub Copilot.
