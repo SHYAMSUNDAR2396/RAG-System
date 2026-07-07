@@ -6,41 +6,145 @@
 
 ```mermaid
 flowchart LR
-  subgraph User
-    Browser["User (Browser / Client)"]
-  end
+  Browser["User (Browser / Client)"]
 
   subgraph Frontend [Next.js Frontend]
     FE["Next.js App\n(/frontend)"]
   end
 
   subgraph Backend [FastAPI Backend]
-    API["FastAPI API\n(/backend)"]
-    Routers["Routers: auth, notebooks, settings, documents"]
-    Services["Services: ingestion, retrieval, llm, synthesis, documents_store"]
+    API["FastAPI App\n(main.py)"]
+    subgraph Routers [Routers]
+      RAuth["auth"]
+      RNotebooks["notebooks"]
+      RChat["chat"]
+      RDocs["documents"]
+      RSettings["settings"]
+    end
+    subgraph Services [Services]
+      SAuth["auth"]
+      SIngestion["ingestion /\ningestion_pipeline"]
+      SRetrieval["retrieval"]
+      SLLM["llm / generation"]
+      SSynthesis["synthesis"]
+      SDocsStore["documents_store"]
+    end
   end
 
   subgraph Infra [Infrastructure]
-    Mongo["MongoDB\n(metadata & sessions)"]
-    Chroma["ChromaDB\n(vector store per notebook)"]
-    Ollama["Ollama (local LLM)"]
-    External["External LLMs / APIs\n(OpenAI, HF, Cohere)"]
+    Mongo[("MongoDB\nmetadata & sessions")]
+    Chroma[("ChromaDB\nvector store per notebook")]
+    Ollama["Ollama\n(local LLM)"]
+    External["External LLM APIs\n(OpenAI, HF, Cohere)"]
   end
 
   Browser -->|HTTP / WebSocket| FE
-  FE -->|REST / Websocket| API
-  API --> Routers
-  Routers --> Services
-  Services -->|metadata| Mongo
-  Services -->|vectors| Chroma
-  Services -->|LLM calls| Ollama
-  Services -->|optional LLM| External
-  Ollama -->|model storage| Ollama
-  External -->|API| Services
+  FE -->|REST / WebSocket| API
+  API --> RAuth & RNotebooks & RChat & RDocs & RSettings
+  RAuth --> SAuth
+  RNotebooks --> SIngestion
+  RDocs --> SIngestion & SDocsStore
+  RChat --> SRetrieval --> SSynthesis --> SLLM
+  RSettings --> SDocsStore
+
+  SAuth -->|users/sessions| Mongo
+  SIngestion -->|metadata| Mongo
+  SIngestion -->|embeddings| Chroma
+  SRetrieval -->|similarity search| Chroma
+  SDocsStore -->|doc metadata| Mongo
+  SLLM -->|local inference| Ollama
+  SLLM -->|optional provider| External
 
   classDef infra fill:#f9f,stroke:#333,stroke-width:1px;
   class Infra infra;
 ```
+
+**Workflow diagram (upload → query)**
+
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant FE as Next.js Frontend
+  participant API as FastAPI Backend
+  participant Ing as Ingestion Service
+  participant Ret as Retrieval Service
+  participant LLM as LLM Service
+  participant Chroma as ChromaDB
+  participant Mongo as MongoDB
+
+  U->>FE: Upload document
+  FE->>API: POST /notebooks/{id}/documents
+  API->>Ing: partition + chunk + embed
+  Ing->>Chroma: write chunk embeddings
+  Ing->>Mongo: write document metadata
+  API-->>FE: upload complete
+
+  U->>FE: Ask question
+  FE->>API: POST /notebooks/{id}/query
+  API->>Ret: retrieve(query)
+  Ret->>Chroma: similarity/MMR/hybrid search
+  Chroma-->>Ret: top-k chunks
+  Ret-->>API: ranked chunks
+  API->>LLM: synthesize(query, chunks)
+  LLM-->>API: answer
+  API->>Mongo: append chat message
+  API-->>FE: answer
+  FE-->>U: render response
+```
+
+**Data flow diagram**
+
+```mermaid
+flowchart TD
+  A[User uploads file] --> B[Backend: partition & chunk]
+  B --> C{DISABLE_AI_SUMMARIES?}
+  C -->|false| D[LLM-enhanced chunk summaries]
+  C -->|true| E[Skip summaries]
+  D --> F[HuggingFace embeddings]
+  E --> F
+  F --> G[(ChromaDB\nper-notebook collection)]
+  B --> H[(MongoDB\ndocument metadata)]
+
+  I[User query] --> J[Retrieval strategy\nsimilarity / MMR / multi-query / RRF / hybrid]
+  J --> G
+  G --> K[Top-k chunks]
+  K --> L[LLM synthesis\nquery + chunks]
+  L --> M[Answer]
+  M --> N[(MongoDB\nchat session)]
+  M --> O[Frontend response]
+```
+
+**Chunking & reranking diagram**
+
+```mermaid
+flowchart TD
+  subgraph Chunking [Ingestion-time chunking]
+    A[Raw file: pdf/docx/pptx/html/md/txt] --> B[Docling loader\nexport_to_markdown]
+    B --> C[RecursiveCharacterTextSplitter\nchunk_size + chunk_overlap]
+    C --> D[HuggingFace embeddings]
+    D --> E[(ChromaDB\nper-notebook collection)]
+  end
+
+  subgraph Reranking [Query-time hybrid rerank]
+    Q[User query] --> QV[LLM: generate 4 query variations\n+ original = 5 queries]
+    QV --> LOOP{for each of 5 queries}
+    LOOP --> V[Vector search\ntop 20 via Chroma]
+    LOOP --> K[BM25 keyword search\ntop 20]
+    V --> RRF1[Local RRF fusion\nvector + BM25 -> top 3]
+    K --> RRF1
+    RRF1 --> RRF2[Global RRF fusion\nacross 5 queries -> top 5]
+    RRF2 --> CE[SBERT CrossEncoder\nms-marco-MiniLM-L-6-v2]
+    CE --> TOP3[Top 3 reranked chunks]
+  end
+
+  E -.-> V
+  E -.-> K
+  TOP3 --> SYN[LLM synthesis]
+```
+
+Notes:
+- Other retrieval modes (`similarity`, `mmr`, `multi_query`, `rrf`) skip the BM25 + CrossEncoder steps and return chunks straight from vector search/RRF — see [docmind/backend/services/retrieval.py](docmind/backend/services/retrieval.py).
+- Chunking parameters (`default_chunk_size`, `default_chunk_overlap`) are configured in `config.py` — see [docmind/backend/services/ingestion_pipeline.py](docmind/backend/services/ingestion_pipeline.py).
 
 **High-level overview**
 - **Frontend**: Next.js app located at [docmind/frontend](docmind/frontend) — React UI, authentication flows, chat/studio pages, file upload and notebook interfaces.
